@@ -679,6 +679,7 @@ export default function BookingPage() {
                   )
                 }
                 className="p-1 hover:bg-glass-light transition-colors rounded text-white"
+                aria-label="前の月"
               >
                 <ChevronLeft className="w-4 h-4" />
               </button>
@@ -693,6 +694,7 @@ export default function BookingPage() {
                   )
                 }
                 className="p-1 hover:bg-glass-light transition-colors rounded text-white"
+                aria-label="次の月"
               >
                 <ChevronRight className="w-4 h-4" />
               </button>

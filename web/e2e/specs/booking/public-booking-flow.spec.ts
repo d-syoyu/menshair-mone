@@ -21,21 +21,28 @@ test.describe('公開ページ - 予約作成フロー', () => {
     await authenticatedPage.getByRole('button', { name: '日時を選択' }).click();
 
     const availableDays = authenticatedPage.locator('.grid.grid-cols-7 button:not([disabled])');
-    const maxCandidates = Math.min(await availableDays.count(), 14);
     let selectedSlot = false;
 
-    for (let i = 0; i < maxCandidates; i++) {
-      await availableDays.nth(i).click();
-      await authenticatedPage.waitForTimeout(1500);
+    // カレンダーは今月から始まる。月末や定休日が続くと今月に空きがないので、翌月まで探す。
+    for (let month = 0; month < 2 && !selectedSlot; month++) {
+      if (month > 0) {
+        await authenticatedPage.getByRole('button', { name: '次の月' }).click();
+      }
 
-      const timeSlots = authenticatedPage
-        .locator('button:not([disabled])')
-        .filter({ hasText: /^\d{1,2}:\d{2}$/ });
+      const maxCandidates = Math.min(await availableDays.count(), 14);
+      for (let i = 0; i < maxCandidates; i++) {
+        await availableDays.nth(i).click();
+        await authenticatedPage.waitForTimeout(1500);
 
-      if ((await timeSlots.count()) > 0) {
-        await timeSlots.first().click();
-        selectedSlot = true;
-        break;
+        const timeSlots = authenticatedPage
+          .locator('button:not([disabled])')
+          .filter({ hasText: /^\d{1,2}:\d{2}$/ });
+
+        if ((await timeSlots.count()) > 0) {
+          await timeSlots.first().click();
+          selectedSlot = true;
+          break;
+        }
       }
     }
 
