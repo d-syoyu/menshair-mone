@@ -3,15 +3,40 @@
 
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
+import { clientIp, sameOriginRequest, withinRateLimit } from "@/lib/login-guard";
+
+// 同じ接続元（IP）からの登録は1時間に5回まで。家族で同じ回線から登録しても足りる数
+const REGISTER_LIMIT_PER_IP = 5;
+const REGISTER_WINDOW_SECONDS = 60 * 60;
+
+/** 人には見えない入力欄。ボットは見えている欄をすべて埋めるので、ここに値があればボットとみなす */
+const HONEYPOT_FIELD = "website";
 
 function isUniqueConstraintError(error: unknown): boolean {
   return typeof error === "object" && error !== null && (error as { code?: unknown }).code === "P2002";
 }
 
 export async function POST(request: Request) {
+  // MONË のページから送られた登録だけを受ける（プログラムから直接送るボットを断る）
+  if (!sameOriginRequest(request)) {
+    return NextResponse.json({ error: "このページから登録してください" }, { status: 403 });
+  }
+
   try {
     const body = await request.json();
     const { name, phone, email } = body;
+
+    // ボットよけの欄に値がある時は、何も登録せず、成功と同じ答えを返す（ボットに見破らせない）
+    if (typeof body?.[HONEYPOT_FIELD] === "string" && body[HONEYPOT_FIELD].trim() !== "") {
+      return NextResponse.json({ success: true });
+    }
+
+    if (!(await withinRateLimit("register:ip", clientIp(request.headers), REGISTER_LIMIT_PER_IP, REGISTER_WINDOW_SECONDS))) {
+      return NextResponse.json(
+        { error: "短い時間に何度も登録が行われました。しばらく経ってからお試しください。" },
+        { status: 429 }
+      );
+    }
 
     // バリデーション
     if (!email) {

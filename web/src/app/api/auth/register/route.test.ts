@@ -6,6 +6,7 @@ const create = vi.fn();
 const update = vi.fn();
 const updateMany = vi.fn();
 const upsert = vi.fn();
+const withinRateLimit = vi.fn();
 
 vi.mock("@/lib/db", () => ({
   prisma: {
@@ -19,14 +20,21 @@ vi.mock("@/lib/db", () => ({
   },
 }));
 
+vi.mock("@/lib/login-guard", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/login-guard")>()),
+  withinRateLimit: (...args: unknown[]) => withinRateLimit(...args),
+}));
+
 const { POST } = await import("./route");
 
 const VALID = { name: "山田 太郎", phone: "090-1234-5678", email: "taro@example.com" };
 
-function register(body: unknown) {
-  return POST(new Request("https://mone.example.com/api/auth/register", {
+const ORIGIN = "https://mone.example.com";
+
+function register(body: unknown, headers: Record<string, string> = { origin: ORIGIN }) {
+  return POST(new Request(`${ORIGIN}/api/auth/register`, {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: { "content-type": "application/json", "x-forwarded-for": "203.0.113.7", ...headers },
     body: JSON.stringify(body),
   }));
 }
@@ -38,6 +46,7 @@ describe("POST /api/auth/register", () => {
     update.mockReset();
     updateMany.mockReset();
     upsert.mockReset();
+    withinRateLimit.mockReset().mockResolvedValue(true);
     vi.spyOn(console, "error").mockImplementation(() => {});
   });
 
@@ -103,5 +112,33 @@ describe("POST /api/auth/register", () => {
 
     expect(response.status).toBe(400);
     expect(findUnique).not.toHaveBeenCalled();
+  });
+
+  it("refuses a request that did not come from this site", async () => {
+    const response = await register(VALID, { origin: "https://evil.example.net" });
+
+    expect(response.status).toBe(403);
+    expect(findUnique).not.toHaveBeenCalled();
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it("answers success but creates nothing when the hidden field is filled", async () => {
+    const response = await register({ ...VALID, website: "https://spam.example" });
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ success: true });
+    expect(findUnique).not.toHaveBeenCalled();
+    expect(create).not.toHaveBeenCalled();
+    expect(withinRateLimit).not.toHaveBeenCalled();
+  });
+
+  it("limits sign-ups to 5 an hour from one IP", async () => {
+    withinRateLimit.mockResolvedValue(false);
+
+    const response = await register(VALID);
+
+    expect(response.status).toBe(429);
+    expect(withinRateLimit).toHaveBeenCalledWith("register:ip", "203.0.113.7", 5, 3600);
+    expect(create).not.toHaveBeenCalled();
   });
 });

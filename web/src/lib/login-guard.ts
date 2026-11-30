@@ -81,6 +81,19 @@ export async function clearLoginFailures(email: string, ip: string) {
   await pipeline([["DEL", loginGuardKeys(email, ip).email]]);
 }
 
+/**
+ * Counts one use of `name` for `subject` and answers whether it is still within `max`
+ * uses per `windowSeconds`. Used for customer sign-up and sign-in emails, where bots
+ * send many requests. Like the admin limit, it lets the request through when Redis is
+ * not configured or fails, so an outage never stops real customers.
+ */
+export async function withinRateLimit(name: string, subject: string, max: number, windowSeconds: number) {
+  const key = `mone:${name}:${digest(subject.trim().toLowerCase())}`;
+  const results = await pipeline([["INCR", key], ["EXPIRE", key, windowSeconds, "NX"]]);
+  if (!results) return true;
+  return Number(results[0] ?? 0) <= max;
+}
+
 /** True when a browser sent the request from this site's own pages. */
 export function sameOriginRequest(request: Request) {
   const origin = request.headers.get("origin");
