@@ -13,6 +13,11 @@ import { createMagicLinkHtml, createMagicLinkText } from "./email";
 import { Resend as ResendClient } from "resend";
 import { AUTH_SESSION_MAX_AGE, SESSION_COOKIE_SECURE } from "./auth-constants";
 import { sessionRoleFor, signInAllowedForRole } from "./auth-roles";
+import { withinRateLimit } from "./login-guard";
+
+// 同じメールアドレスに送るログインのメールは15分に3通まで（他人のアドレスへのメールの連打を防ぐ）
+export const MAGIC_LINK_LIMIT_PER_EMAIL = 3;
+const MAGIC_LINK_WINDOW_SECONDS = 15 * 60;
 
 // カスタムPrismaAdapter - useVerificationTokenの問題を修正
 function CustomPrismaAdapter(): Adapter {
@@ -140,6 +145,11 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
       apiKey: process.env.RESEND_API_KEY!,
       from: "Men's hair MONE <noreply@soga.ltd>",
       async sendVerificationRequest({ identifier: email, url, provider }) {
+        if (!(await withinRateLimit("magic-link:email", email, MAGIC_LINK_LIMIT_PER_EMAIL, MAGIC_LINK_WINDOW_SECONDS))) {
+          // 画面は「送信しました」のまま。送れなかったことを外に知らせると、登録済みかどうかの手がかりになる
+          console.warn("[Auth] MAGIC_LINK_RATE_LIMITED");
+          return;
+        }
         const resend = new ResendClient(process.env.RESEND_API_KEY!);
         const parsedUrl = new URL(url);
         const host = parsedUrl.host;

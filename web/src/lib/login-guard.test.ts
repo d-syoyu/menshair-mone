@@ -71,4 +71,25 @@ describe("login guard", () => {
     expect(sameOriginRequest(new Request(url, { method: "POST", headers: { "sec-fetch-site": "same-origin" } }))).toBe(true);
     expect(sameOriginRequest(new Request(url, { method: "POST" }))).toBe(false);
   });
+
+  it("allows up to the limit per window, then refuses, and lets requests through without Redis", async () => {
+    const guard = await loadGuard();
+    redisAnswers(3, 1);
+    expect(await guard.withinRateLimit("magic-link:email", "Taro@Example.com", 3, 900)).toBe(true);
+    const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    const commands = JSON.parse(String(init.body)) as (string | number)[][];
+    expect(commands[0][0]).toBe("INCR");
+    expect(commands[1]).toEqual(["EXPIRE", commands[0][1], 900, "NX"]);
+    expect(String(commands[0][1])).toMatch(/^mone:magic-link:email:[0-9a-f]{32}$/);
+    expect(init.body).not.toContain("example.com");
+
+    redisAnswers(4, 0);
+    expect(await guard.withinRateLimit("magic-link:email", "taro@example.com", 3, 900)).toBe(false);
+    // The same address in another case counts as the same subject.
+    const second = JSON.parse(String((fetchMock.mock.calls[1] as [string, RequestInit])[1].body)) as (string | number)[][];
+    expect(second[0][1]).toBe(commands[0][1]);
+
+    fetchMock.mockRejectedValueOnce(new Error("network"));
+    expect(await guard.withinRateLimit("register:ip", "203.0.113.1", 5, 3600)).toBe(true);
+  });
 });

@@ -10,6 +10,8 @@ export default function RegisterPage() {
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
   const [email, setEmail] = useState('');
+  // ボットよけ：人には見えない欄。値が入っていたら、送らずに「送信しました」と見せる
+  const [website, setWebsite] = useState('');
   const [isEmailSent, setIsEmailSent] = useState(false);
   const [error, setError] = useState('');
 
@@ -19,12 +21,18 @@ export default function RegisterPage() {
     setIsLoading(true);
     setError('');
 
+    if (website.trim() !== '') {
+      setIsEmailSent(true);
+      setIsLoading(false);
+      return;
+    }
+
     try {
       // まずAPIでユーザー情報を登録
       const res = await fetch('/api/auth/register', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name, phone, email }),
+        body: JSON.stringify({ name, phone, email, website }),
       });
 
       const data = await res.json();
@@ -157,6 +165,20 @@ export default function RegisterPage() {
                     className="w-full pl-12 pr-4 py-3 border border-glass-border rounded bg-dark-lighter text-white placeholder-text-muted focus:outline-none focus:border-accent transition-colors"
                   />
                 </div>
+              </div>
+
+              {/* ボットよけ（人には見えない。読み上げソフトからも隠す） */}
+              <div aria-hidden="true" className="absolute -left-[10000px] top-auto w-px h-px overflow-hidden">
+                <label htmlFor="website">Website</label>
+                <input
+                  id="website"
+                  name="website"
+                  type="text"
+                  tabIndex={-1}
+                  autoComplete="off"
+                  value={website}
+                  onChange={(e) => setWebsite(e.target.value)}
+                />
               </div>
 
               <button
