@@ -23,6 +23,7 @@ vi.mock("@/lib/sb-hub", () => ({
   getSbShopStatus: vi.fn(),
   sbHubEnabled: () => hubEnabled,
   settleSbBooking: (...a: unknown[]) => settle(...a),
+  getSbBookingState: vi.fn(),
   SB_RESERVATION_NO: /^YH\d{8}$/,
 }));
 vi.mock("@/lib/sb-hub-review", async (original) => ({
@@ -115,14 +116,24 @@ describe("PATCH /api/admin/sb-hub/status", () => {
       data: expect.objectContaining({ sbState: "APPLIED", sbReservationNo: "YH71841322" }) }));
   });
 
-  it("records locally only when SOGA never had the booking, or the hub is off", async () => {
+  it("records locally only when SOGA never had the booking", async () => {
     findUnique.mockResolvedValue({ ...confirmed, sbVersion: 0, sbState: "NONE" });
     updateMany.mockResolvedValue({ count: 0 });
     expect((await patch({ reservationId: "res_1", action: "in_sb" })).status).toBe(200);
     hubEnabled = false;
-    findUnique.mockResolvedValue(confirmed);
     expect((await patch({ reservationId: "res_1", action: "in_sb" })).status).toBe(200);
     expect(settle).not.toHaveBeenCalled();
+  });
+
+  it("changes nothing while the hub is off for a booking SOGA has, so SOGA is not left unsettled", async () => {
+    hubEnabled = false;
+    findUnique.mockResolvedValue(confirmed);
+    expect((await patch({ reservationId: "res_1", action: "in_sb" })).status).toBe(503);
+    findUnique.mockResolvedValue(cancelled);
+    expect((await patch({ reservationId: "res_1", action: "not_in_sb" })).status).toBe(503);
+    expect(settle).not.toHaveBeenCalled();
+    expect(updateMany).not.toHaveBeenCalled();
+    expect(sendConfirmed).not.toHaveBeenCalled();
   });
 
   it("settles a cancelled booking gone from SB through SOGA", async () => {

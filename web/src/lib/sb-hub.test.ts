@@ -4,6 +4,7 @@ import {
   clearSbOccupancyCache,
   createSbSetupLink,
   deleteSbBooking,
+  getSbBookingState,
   getSbOccupancy,
   getSbOccupancyRange,
   getSbShopStatus,
@@ -185,6 +186,23 @@ describe("createSbSetupLink", () => {
   it("is null when SOGA does not give one", async () => {
     expect(await createSbSetupLink("a", { config, fetchImpl: respond(429, {}) })).toBeNull();
     expect(await createSbSetupLink("a", { config: null })).toBeNull();
+  });
+});
+
+describe("getSbBookingState", () => {
+  it("reads what SOGA last told about the booking", async () => {
+    const fetchImpl = respond(200, { externalId: "res_1", version: 1, status: "ACTIVE", answer: "REQUESTED", state: "VERIFY_REQUIRED", sbReservationNo: null });
+    expect(await getSbBookingState("res_1", { config, fetchImpl })).toEqual({ kind: "FOUND", version: 1, state: "VERIFY_REQUIRED", sbReservationNo: null });
+    const [url, init] = fetchImpl.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe("https://admin.soga.test/api/salonboard/hub/v1/shops/shop_1/bookings/res_1");
+    expect(init.method).toBe("GET");
+  });
+
+  it("tells an unknown booking, odd answers and failures apart", async () => {
+    expect(await getSbBookingState("res_1", { config, fetchImpl: respond(404, { error: "NOT_FOUND" }) })).toEqual({ kind: "UNKNOWN_BOOKING" });
+    expect(await getSbBookingState("res_1", { config, fetchImpl: respond(200, { version: 1, state: "SOMETHING" }) })).toEqual({ kind: "UNREACHABLE" });
+    expect(await getSbBookingState("res_1", { config, fetchImpl: respond(500, {}) })).toEqual({ kind: "UNREACHABLE" });
+    expect(await getSbBookingState("res_1", { config: null })).toEqual({ kind: "UNREACHABLE" });
   });
 });
 

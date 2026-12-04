@@ -9,7 +9,7 @@ import { prisma } from "@/lib/db";
 import { getSbShopStatus, SB_RESERVATION_NO, sbHubEnabled, settleSbBooking, type SbHubSettlementRefusal } from "@/lib/sb-hub";
 import { dbDateToJstDateString } from "@/lib/date-utils";
 import { sameOriginRequest } from "@/lib/login-guard";
-import { sbReviewWhere, sendRequestConfirmedEmail } from "@/lib/sb-hub-review";
+import { recheckUnsettledSbBookings, sbReviewWhere, sendRequestConfirmedEmail } from "@/lib/sb-hub-review";
 
 export const dynamic = "force-dynamic";
 
@@ -17,6 +17,11 @@ export async function GET() {
   const { error } = await checkAdminAuth();
   if (error) return error;
   if (!sbHubEnabled()) return NextResponse.json({ enabled: false });
+
+  // SOGAでは決着していないのにMONËでは反映済みの予約を、一覧に戻してから読む（届かなくても一覧は出す）。
+  await recheckUnsettledSbBookings().catch((err) => {
+    console.error("[SB hub] recheck failed", { error: err instanceof Error ? err.name : "unknown" });
+  });
 
   const [status, review] = await Promise.all([
     getSbShopStatus(),
@@ -57,7 +62,7 @@ const REFUSAL_MESSAGES: Record<SbHubSettlementRefusal, string> = {
 
 /**
  * オーナーがSBで確かめた結果。連携している間は、まずSOGAに伝え（settlement）、SOGAが受けた時だけMONËの予約を変える。
- * SOGAに届かない時は何も変えない（一覧に残り、もう一度押せる）。SOGAが知らない予約・連携が無効の時は、MONËの中だけで残す。
+ * SOGAに届かない時・連携が止まっている時は何も変えない（一覧に残り、もう一度押せる）。SOGAが知らない予約（版0・404）だけ、MONËの中だけで残す。
  */
 export async function PATCH(request: Request) {
   if (!sameOriginRequest(request)) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
@@ -86,7 +91,11 @@ export async function PATCH(request: Request) {
 
   let number: string | null = action === "in_sb" ? sbReservationNo ?? null : null;
   // SOGAに一度も送っていない予約（版0）は、SOGAが知らないので伝えない。
-  if (sbHubEnabled() && reservation.sbVersion > 0) {
+  // SOGAに送った予約は、SOGAに伝えずにMONËの中だけで変えない（SOGAが決着できず、SBを確かめ続けるため）。
+  if (reservation.sbVersion > 0 && !sbHubEnabled()) {
+    return NextResponse.json({ error: "SOGAとの連携が止まっているので、SOGAに伝えられません。何も変えていません" }, { status: 503 });
+  }
+  if (reservation.sbVersion > 0) {
     const answer = await settleSbBooking({
       reservationId: id,
       version: reservation.sbVersion,
