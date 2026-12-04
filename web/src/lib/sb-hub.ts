@@ -320,6 +320,37 @@ export async function settleSbBooking(
   return { kind: "UNREACHABLE" };
 }
 
+// ---------- SOGAが持っている予約の状態（取りこぼしの確認だけ。定期的に読まない） ----------
+
+export type SbHubBookingSyncState = "PENDING" | "APPLIED" | "VERIFY_REQUIRED" | "MANUAL_REQUIRED" | "DECLINED";
+export type SbHubBookingStateAnswer =
+  | { kind: "FOUND"; version: number; state: SbHubBookingSyncState; sbReservationNo: string | null }
+  | { kind: "UNKNOWN_BOOKING" }
+  | { kind: "UNREACHABLE" };
+
+const SYNC_STATES = new Set<SbHubBookingSyncState>(["PENDING", "APPLIED", "VERIFY_REQUIRED", "MANUAL_REQUIRED", "DECLINED"]);
+
+/** SOGAが最後にMONËへ伝えた、この予約のSBへの反映の状態（SOGA GET bookings/{externalId}）。 */
+export async function getSbBookingState(
+  reservationId: string,
+  { config = sbHubConfig(), fetchImpl }: { config?: SbHubConfig | null; fetchImpl?: FetchLike } = {}
+): Promise<SbHubBookingStateAnswer> {
+  if (!config) return { kind: "UNREACHABLE" };
+  const res = await call(config, "GET", `/bookings/${encodeURIComponent(reservationId)}`, { timeoutMs: READ_TIMEOUT_MS, fetchImpl });
+  if (res?.status === 404) return { kind: "UNKNOWN_BOOKING" };
+  const json = res?.json as { version?: unknown; state?: unknown; sbReservationNo?: unknown } | null;
+  if (res?.status === 200 && Number.isSafeInteger(json?.version) && SYNC_STATES.has(json?.state as SbHubBookingSyncState)) {
+    return {
+      kind: "FOUND",
+      version: json!.version as number,
+      state: json!.state as SbHubBookingSyncState,
+      sbReservationNo: typeof json!.sbReservationNo === "string" ? json!.sbReservationNo : null,
+    };
+  }
+  logFailure("booking state", res?.status ?? null);
+  return { kind: "UNREACHABLE" };
+}
+
 // ---------- 連携の状態（管理画面を開いた時だけ） ----------
 
 export type SbHubShopStatus =
