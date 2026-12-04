@@ -6,7 +6,7 @@ import { getJstDateString, getJstWeekday, jstDateTimeStringToInstant } from "@/l
 
 export const SALON_INFO = {
   name: "MONË / Men's hair MONE",
-  address: "〒570-0036 大阪府守口市八雲中町1-24-1",
+  address: "〒570-0005 大阪府守口市八雲中町1-24-1",
   phone: "06-6908-4859",
   hours: {
     // 平日（火〜金） 10:00開店 / 最終受付20:00 / クローズ21:00

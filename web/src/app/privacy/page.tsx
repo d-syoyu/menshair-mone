@@ -101,7 +101,7 @@ export default function PrivacyPage() {
               <div className="glass-card p-6">
                 <p className="text-text-primary font-serif text-lg mb-4">MONË（モネ）</p>
                 <p className="leading-relaxed">
-                  〒570-0036 大阪府守口市八雲中町1-24-1<br />
+                  〒570-0005 大阪府守口市八雲中町1-24-1<br />
                   電話：06-6908-4859<br />
                   Instagram：@barber_shop0601mone
                 </p>

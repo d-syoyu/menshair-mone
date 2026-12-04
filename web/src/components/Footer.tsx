@@ -112,7 +112,7 @@ const Footer = ({ closedDaysText }: FooterProps) => {
               <li className="flex items-start gap-3 text-sm">
                 <MapPin className="w-4 h-4 text-accent-light mt-0.5 flex-shrink-0" />
                 <span className="text-text-secondary">
-                  〒570-0036<br />
+                  〒570-0005<br />
                   大阪府守口市八雲中町1-24-1
                 </span>
               </li>

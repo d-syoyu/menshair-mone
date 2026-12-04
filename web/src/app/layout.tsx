@@ -25,11 +25,11 @@ export const viewport: Viewport = {
 export const metadata: Metadata = {
   metadataBase: new URL("https://www.mone.hair"),
   title: {
-    default: "Men's hair MONE | 守口市のメンズ専門プライベートサロン",
+    default: "守口市の理容室・メンズカット | Men's hair MONE",
     template: "%s | Men's hair MONE",
   },
   description:
-    "大阪府守口市のメンズ専門プライベートサロン Men's hair MONE（モネ）。ヘッドスパ、シェービング、カットなど、大人の男性に寄り添った上質な施術をご提供します。谷町線守口駅から徒歩圏内。",
+    "守口市八雲中町の理容室 Men's hair MONE（モネ）。メンズカット・シェービング・ヘッドスパを、完全予約制のプライベートサロンで。谷町線守口駅から徒歩圏内。",
   keywords: [
     "メンズサロン",
     "守口市",
@@ -50,9 +50,9 @@ export const metadata: Metadata = {
     locale: "ja_JP",
     url: "https://www.mone.hair",
     siteName: "Men's hair MONE",
-    title: "Men's hair MONE | 守口市のメンズ専門プライベートサロン",
+    title: "守口市の理容室・メンズカット | Men's hair MONE",
     description:
-      "大阪府守口市のメンズ専門プライベートサロン。ヘッドスパ、シェービング、カットなど、大人の男性に寄り添った上質な施術をご提供します。",
+      "守口市八雲中町の理容室 Men's hair MONE（モネ）。メンズカット・シェービング・ヘッドスパを、完全予約制のプライベートサロンで。谷町線守口駅から徒歩圏内。",
     images: [
       {
         url: "/og-image.jpg",
@@ -64,9 +64,9 @@ export const metadata: Metadata = {
   },
   twitter: {
     card: "summary_large_image",
-    title: "Men's hair MONE | 守口市のメンズ専門プライベートサロン",
+    title: "守口市の理容室・メンズカット | Men's hair MONE",
     description:
-      "大阪府守口市のメンズ専門プライベートサロン。ヘッドスパ、シェービング、カットなど、大人の男性に寄り添った上質な施術をご提供します。",
+      "守口市八雲中町の理容室 Men's hair MONE（モネ）。メンズカット・シェービング・ヘッドスパを、完全予約制のプライベートサロンで。谷町線守口駅から徒歩圏内。",
     images: ["/og-image.jpg"],
   },
   robots: {
