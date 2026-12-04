@@ -73,7 +73,7 @@ export function buildHairSalonJsonLd(closedDays: number[]) {
     priceRange: "¥¥",
     address: {
       "@type": "PostalAddress",
-      postalCode: "570-0036",
+      postalCode: "570-0005",
       addressRegion: "大阪府",
       addressLocality: "守口市",
       streetAddress: "八雲中町1-24-1",
