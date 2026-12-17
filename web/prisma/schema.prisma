@@ -300,6 +300,11 @@ model Sale {
   // メモ
   note            String?         @db.Text
 
+  // 取消（支払済みの会計は消さずに取消済みとして残す。直すときは取消→再会計）
+  cancelReason            String?
+  cancelledAt             DateTime?
+  cancelledReservationId  String?   // 取消で外した予約（予約は確定に戻り、再会計で使える）
+
   // メタ情報
   createdBy       String?         // 作成者ID（管理者）
   createdAt       DateTime        @default(now())
@@ -312,8 +317,10 @@ model Sale {
   items           SaleItem[]
   payments        Payment[]       // 複数支払対応
   createdByUser   User?           @relation("CreatedSales", fields: [createdBy], references: [id], onDelete: SetNull)
+  auditLogs       SaleAuditLog[]
 
   @@index([saleDate])
+  @@index([cancelledReservationId])
   @@index([userId])
   @@index([reservationId])
   @@index([couponId])
@@ -321,6 +328,23 @@ model Sale {
   @@index([createdAt])
   @@index([saleDate, saleTime])
   @@index([paymentMethod, saleDate])
+}
+
+// 会計の変更・取消の履歴（支払方法・備考の変更、取消）
+model SaleAuditLog {
+  id           String   @id @default(cuid())
+  saleId       String
+  action       String   // UPDATE | CANCEL
+  changedField String?  // UPDATE のとき：payments | note
+  oldValue     String?
+  newValue     String?
+  reason       String?  // CANCEL のとき：取消理由
+  actedBy      String?  // 操作した管理者のID
+  createdAt    DateTime @default(now())
+
+  sale         Sale     @relation(fields: [saleId], references: [id], onDelete: Restrict)
+
+  @@index([saleId])
 }
 
 // 会計明細（施術メニュー + 店販商品）

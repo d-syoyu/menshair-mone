@@ -2,11 +2,13 @@
 // MONË Salon - Sales Admin API
 
 import { NextRequest, NextResponse } from "next/server";
+import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { checkAdminAuth } from "@/lib/auth";
 import { z } from "zod";
 import { dbDateToJstDateString, getJstWeekday, parseLocalDate, parseLocalDateStart, parseLocalDateEnd } from "@/lib/date-utils";
 import { validateCoupon } from "@/lib/coupon-validation";
+import { findUnknownPaymentMethod } from "@/lib/sale-payments";
 
 // 会計明細スキーマ
 const saleItemSchema = z.object({
@@ -282,6 +284,38 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    // 支払方法は、POS設定で有効にしてあるものだけ使える
+    const unknownMethod = await findUnknownPaymentMethod(prisma, data.payments);
+    if (unknownMethod) {
+      return NextResponse.json(
+        { error: `支払方法「${unknownMethod}」は登録されていません` },
+        { status: 400 }
+      );
+    }
+
+    // 予約から会計する場合：1つの予約に会計は1つだけ（取消した会計は数えない＝再会計できる）
+    if (data.reservationId) {
+      const reservation = await prisma.reservation.findUnique({
+        where: { id: data.reservationId },
+        select: { status: true, sale: { select: { saleNumber: true } } },
+      });
+      if (!reservation) {
+        return NextResponse.json({ error: "予約が見つかりません" }, { status: 404 });
+      }
+      if (reservation.sale) {
+        return NextResponse.json(
+          { error: `この予約には既に会計（${reservation.sale.saleNumber}）があります` },
+          { status: 409 }
+        );
+      }
+      if (reservation.status === "CANCELLED" || reservation.status === "NO_SHOW") {
+        return NextResponse.json(
+          { error: "キャンセルされた予約からは会計できません" },
+          { status: 409 }
+        );
+      }
+    }
+
     // 伝票番号生成（タイムゾーン対応）
     const saleDate = parseLocalDate(data.saleDate);
     const saleNumber = await generateSaleNumber(saleDate);
@@ -419,6 +453,13 @@ export async function POST(request: NextRequest) {
 
     return NextResponse.json(createdSale, { status: 201 });
   } catch (error) {
+    // 同じ予約への会計・同じ伝票番号が同時に登録された（一意制約）
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
+      return NextResponse.json(
+        { error: "同時に別の会計が登録されたため、登録できませんでした。会計履歴を確かめてから、もう一度お試しください" },
+        { status: 409 }
+      );
+    }
     console.error("Create sale error:", error);
     return NextResponse.json(
       { error: "会計の作成に失敗しました" },

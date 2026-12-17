@@ -65,7 +65,7 @@ export async function GET(request: NextRequest) {
 
       // 初回来店限定チェック
       if (coupon.onlyFirstTime) {
-        const saleCount = await prisma.sale.count({ where: { userId: customerId } });
+        const saleCount = await prisma.sale.count({ where: { userId: customerId, paymentStatus: "PAID" } });
         if (saleCount > 0) {
           continue;
         }
@@ -73,7 +73,7 @@ export async function GET(request: NextRequest) {
 
       // リピーター限定チェック
       if (coupon.onlyReturning) {
-        const saleCount = await prisma.sale.count({ where: { userId: customerId } });
+        const saleCount = await prisma.sale.count({ where: { userId: customerId, paymentStatus: "PAID" } });
         if (saleCount === 0) {
           continue;
         }

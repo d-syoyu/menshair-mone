@@ -5,34 +5,22 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { checkAdminAuth } from "@/lib/auth";
 import { z } from "zod";
+import { describePayments, findUnknownPaymentMethod } from "@/lib/sale-payments";
 
-// 会計明細スキーマ
-const saleItemSchema = z.object({
-  itemType: z.enum(["MENU", "PRODUCT"]),
-  menuId: z.string().optional(),
-  menuName: z.string().optional(),
-  category: z.string().optional(),
-  duration: z.number().int().optional(),
-  productId: z.string().optional(),
-  productName: z.string().optional(),
-  quantity: z.number().int().positive().default(1),
-  unitPrice: z.number().int().min(0),
-});
-
-// 支払詳細スキーマ（支払方法は管理画面で追加・変更できるため、コードはDBの設定と照合する）
+// 会計の変更で受け付ける内容（SOGAと同じく、金額・明細は変えない）。
+// 支払方法の内訳と備考だけ直せる。金額や明細を直すときは、取消してから再会計する。
 const paymentSchema = z.object({
   paymentMethod: z.string().min(1, "支払方法は必須です"),
-  amount: z.number().int().positive(),
+  amount: z.number().int().positive("支払金額は1円以上にしてください"),
 });
 
-// 会計更新スキーマ
 const updateSaleSchema = z.object({
-  items: z.array(saleItemSchema).min(1, "明細は1件以上必要です").optional(),
   payments: z.array(paymentSchema).min(1, "支払情報は1件以上必要です").optional(),
-  discountAmount: z.number().int().min(0).optional(),
-  note: z.string().optional(),
-  paymentStatus: z.enum(["PENDING", "PAID", "REFUNDED", "CANCELLED"]).optional(),
+  note: z.string().max(2000, "備考が長すぎます").nullable().optional(),
 });
+
+// 金額・明細・状態に関わる項目。送られてきたら、取消→再会計を案内する。
+const FIXED_FIELDS = ["items", "discountAmount", "couponId", "couponDiscount", "subtotal", "totalAmount", "taxAmount", "paymentStatus", "saleDate", "saleTime", "reservationId", "userId"];
 
 // GET /api/admin/sales/[id] - 会計詳細取得
 export async function GET(
@@ -77,6 +65,16 @@ export async function GET(
             name: true,
           },
         },
+        coupon: {
+          select: {
+            id: true,
+            code: true,
+            name: true,
+          },
+        },
+        auditLogs: {
+          orderBy: { createdAt: "asc" },
+        },
       },
     });
 
@@ -97,205 +95,139 @@ export async function GET(
   }
 }
 
-// PATCH /api/admin/sales/[id] - 会計更新
+// PATCH /api/admin/sales/[id] - 支払方法・備考の変更（変更は履歴に残す）
 export async function PATCH(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    // 管理者権限チェック
-    const { error } = await checkAdminAuth();
+    const { error, user } = await checkAdminAuth();
     if (error) return error;
 
     const { id } = await params;
     const body = await request.json();
-    const validationResult = updateSaleSchema.safeParse(body);
 
+    if (body && typeof body === "object" && FIXED_FIELDS.some((field) => field in body)) {
+      return NextResponse.json(
+        { error: "金額や明細は変更できません。会計を取り消してから、再会計してください" },
+        { status: 400 }
+      );
+    }
+
+    const validationResult = updateSaleSchema.safeParse(body);
     if (!validationResult.success) {
       return NextResponse.json(
         { error: validationResult.error.issues[0].message },
         { status: 400 }
       );
     }
-
     const data = validationResult.data;
 
-    // 既存会計取得
     const existingSale = await prisma.sale.findUnique({
       where: { id },
-      include: {
-        items: true,
-        payments: true,
-      },
+      include: { payments: { orderBy: { orderIndex: "asc" } } },
     });
-
     if (!existingSale) {
-      return NextResponse.json(
-        { error: "会計が見つかりません" },
-        { status: 404 }
-      );
+      return NextResponse.json({ error: "会計が見つかりません" }, { status: 404 });
+    }
+    if (existingSale.paymentStatus === "CANCELLED") {
+      return NextResponse.json({ error: "取消済みの会計は変更できません" }, { status: 409 });
     }
 
-    // 明細・支払が更新される場合、再計算
-    let updateData: Record<string, unknown> = {};
+    const auditEntries: Array<{ changedField: string; oldValue: string; newValue: string }> = [];
 
-    if (data.items || data.discountAmount !== undefined) {
-      const items = data.items || existingSale.items;
-      const discountAmount = data.discountAmount ?? existingSale.discountAmount;
-
-      // 小計計算（税込）
-      const subtotal = items.reduce((sum, item) => {
-        return sum + item.unitPrice * item.quantity;
-      }, 0);
-
-      // 登録時（POST /api/admin/sales）と同じ内税方式：
-      // 合計 = 税込小計 − 店頭割引 − クーポン割引、消費税はそこから逆算する
-      const totalAmount = Math.max(0, subtotal - discountAmount - existingSale.couponDiscount);
-      const taxAmount = Math.floor(totalAmount * existingSale.taxRate / (100 + existingSale.taxRate));
-
-      updateData = {
-        subtotal,
-        taxAmount,
-        discountAmount,
-        totalAmount,
-      };
-    }
-
-    // 支払情報更新時の検証
+    // 支払方法：合計はそのまま、内訳（方法と金額の割り振り）だけ変えられる
+    let newPayments: Array<{ paymentMethod: string; amount: number }> | null = null;
     if (data.payments) {
-      const totalAmount = updateData.totalAmount ?? existingSale.totalAmount;
       const paymentTotal = data.payments.reduce((sum, p) => sum + p.amount, 0);
-
-      if (paymentTotal !== totalAmount) {
+      if (paymentTotal !== existingSale.totalAmount) {
         return NextResponse.json(
-          { error: `支払総額が合計金額と一致しません（支払: ¥${paymentTotal}, 合計: ¥${totalAmount}）` },
+          { error: `支払総額が合計金額と一致しません（支払: ¥${paymentTotal}, 合計: ¥${existingSale.totalAmount}）` },
           { status: 400 }
         );
       }
-
-      // 知らない支払方法は受け付けない。今は無効にしてある支払方法でも、
-      // この会計で既に使っているものはそのまま保存できるようにする。
-      const usedCodes = [...new Set(data.payments.map((p) => p.paymentMethod))];
-      const knownMethods = await prisma.paymentMethodSetting.findMany({
-        where: { code: { in: usedCodes } },
-        select: { code: true },
+      const unknown = await findUnknownPaymentMethod(prisma, data.payments, {
+        alreadyUsed: existingSale.payments.map((p) => p.paymentMethod),
       });
-      const allowed = new Set([
-        ...knownMethods.map((m) => m.code),
-        ...existingSale.payments.map((p) => p.paymentMethod),
-      ]);
-      const unknown = usedCodes.find((code) => !allowed.has(code));
       if (unknown) {
         return NextResponse.json(
           { error: `支払方法「${unknown}」は登録されていません` },
           { status: 400 }
         );
       }
-
-      updateData.paymentMethod = data.payments[0].paymentMethod;
-    }
-
-    // 支払ステータス更新
-    if (data.paymentStatus) {
-      updateData.paymentStatus = data.paymentStatus;
-    }
-
-    // 備考更新
-    if (data.note !== undefined) {
-      updateData.note = data.note;
-    }
-
-    // トランザクション処理
-    await prisma.$transaction(async (tx) => {
-      // 会計更新
-      const sale = await tx.sale.update({
-        where: { id },
-        data: updateData,
-      });
-
-      // 明細更新（既存削除→新規作成）
-      if (data.items) {
-        await tx.saleItem.deleteMany({
-          where: { saleId: id },
-        });
-
-        for (let i = 0; i < data.items.length; i++) {
-          const item = data.items[i];
-
-          // menuIdからcategoryIdを取得（メニューの場合）
-          let categoryId: string | null = null;
-          if (item.itemType === "MENU" && item.menuId) {
-            const menu = await tx.menu.findUnique({
-              where: { id: item.menuId },
-              select: { categoryId: true },
-            });
-            categoryId = menu?.categoryId ?? null;
-          }
-
-          await tx.saleItem.create({
-            data: {
-              saleId: id,
-              itemType: item.itemType,
-              menuId: item.menuId,
-              menuName: item.menuName,
-              categoryId: categoryId,
-              category: item.category,
-              duration: item.duration,
-              productId: item.productId,
-              productName: item.productName,
-              quantity: item.quantity,
-              unitPrice: item.unitPrice,
-              subtotal: item.unitPrice * item.quantity,
-              orderIndex: i,
-            },
-          });
-        }
+      const oldValue = describePayments(existingSale.payments);
+      const newValue = describePayments(data.payments);
+      if (oldValue !== newValue) {
+        newPayments = data.payments;
+        auditEntries.push({ changedField: "payments", oldValue, newValue });
       }
+    }
 
-      // 支払詳細更新（既存削除→新規作成）
-      if (data.payments) {
-        await tx.payment.deleteMany({
-          where: { saleId: id },
+    // 備考
+    let newNote: string | null | undefined;
+    if (data.note !== undefined) {
+      const note = data.note?.trim() || null;
+      if (note !== (existingSale.note ?? null)) {
+        newNote = note;
+        auditEntries.push({ changedField: "note", oldValue: existingSale.note ?? "", newValue: note ?? "" });
+      }
+    }
+
+    if (auditEntries.length > 0) {
+      await prisma.$transaction(async (tx) => {
+        // 読んだ後に取消・変更されていたら、上書きしない
+        const claimed = await tx.sale.updateMany({
+          where: { id, paymentStatus: existingSale.paymentStatus, updatedAt: existingSale.updatedAt },
+          data: {
+            ...(newPayments ? { paymentMethod: newPayments[0].paymentMethod } : {}),
+            ...(newNote !== undefined ? { note: newNote } : {}),
+          },
         });
+        if (claimed.count !== 1) throw new SaleConflictError();
 
-        for (let i = 0; i < data.payments.length; i++) {
-          const payment = data.payments[i];
-          await tx.payment.create({
-            data: {
+        if (newPayments) {
+          await tx.payment.deleteMany({ where: { saleId: id } });
+          await tx.payment.createMany({
+            data: newPayments.map((payment, i) => ({
               saleId: id,
               paymentMethod: payment.paymentMethod,
               amount: payment.amount,
               orderIndex: i,
-            },
+            })),
           });
         }
-      }
 
-      return sale;
-    });
+        await tx.saleAuditLog.createMany({
+          data: auditEntries.map((entry) => ({
+            saleId: id,
+            action: "UPDATE",
+            changedField: entry.changedField,
+            oldValue: entry.oldValue,
+            newValue: entry.newValue,
+            actedBy: user?.id ?? null,
+          })),
+        });
+      });
+    }
 
-    // 更新後のデータを取得
     const sale = await prisma.sale.findUnique({
       where: { id },
       include: {
-        user: {
-          select: {
-            id: true,
-            name: true,
-            phone: true,
-          },
-        },
-        items: {
-          orderBy: { orderIndex: "asc" },
-        },
-        payments: {
-          orderBy: { orderIndex: "asc" },
-        },
+        user: { select: { id: true, name: true, phone: true } },
+        items: { orderBy: { orderIndex: "asc" } },
+        payments: { orderBy: { orderIndex: "asc" } },
+        auditLogs: { orderBy: { createdAt: "asc" } },
       },
     });
 
     return NextResponse.json(sale);
   } catch (error) {
+    if (error instanceof SaleConflictError) {
+      return NextResponse.json(
+        { error: "会計が他の操作で変わったため、保存できませんでした。開き直してください" },
+        { status: 409 }
+      );
+    }
     console.error("Update sale error:", error);
     return NextResponse.json(
       { error: "会計の更新に失敗しました" },
@@ -304,21 +236,21 @@ export async function PATCH(
   }
 }
 
-// DELETE /api/admin/sales/[id] - 会計削除
+// DELETE /api/admin/sales/[id] - 未払いの会計の削除
+// 支払済み・取消済みの会計は消さない（売上の記録を残す）。直すときは取消を使う。
 export async function DELETE(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    // 管理者権限チェック
     const { error } = await checkAdminAuth();
     if (error) return error;
 
     const { id } = await params;
 
-    // 会計存在チェック
     const sale = await prisma.sale.findUnique({
       where: { id },
+      select: { id: true, paymentStatus: true, _count: { select: { auditLogs: true } } },
     });
 
     if (!sale) {
@@ -328,10 +260,29 @@ export async function DELETE(
       );
     }
 
+    if (sale.paymentStatus !== "PENDING") {
+      return NextResponse.json(
+        { error: "支払済み・取消済みの会計は削除できません。直すときは会計を取り消してください" },
+        { status: 409 }
+      );
+    }
+    if (sale._count.auditLogs > 0) {
+      return NextResponse.json(
+        { error: "変更履歴がある会計は削除できません" },
+        { status: 409 }
+      );
+    }
+
     // 削除処理（SaleItem, Paymentはカスケード削除される）
-    await prisma.sale.delete({
-      where: { id },
+    const deleted = await prisma.sale.deleteMany({
+      where: { id, paymentStatus: "PENDING" },
     });
+    if (deleted.count !== 1) {
+      return NextResponse.json(
+        { error: "会計の状態が変わったため削除できません" },
+        { status: 409 }
+      );
+    }
 
     return NextResponse.json({ message: "会計を削除しました" });
   } catch (error) {
@@ -342,3 +293,5 @@ export async function DELETE(
     );
   }
 }
+
+class SaleConflictError extends Error {}

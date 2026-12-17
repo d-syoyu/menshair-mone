@@ -24,20 +24,20 @@ export async function GET() {
 
     const [todayAggregate, weekAggregate, monthAggregate, todaySales] = await Promise.all([
       prisma.sale.aggregate({
-        where: { saleDate: { gte: todayStart, lt: tomorrowStart } },
+        where: { saleDate: { gte: todayStart, lt: tomorrowStart }, paymentStatus: "PAID" },
         _sum: { totalAmount: true },
         _count: { _all: true },
       }),
       prisma.sale.aggregate({
-        where: { saleDate: { gte: weekStart } },
+        where: { saleDate: { gte: weekStart }, paymentStatus: "PAID" },
         _sum: { totalAmount: true },
       }),
       prisma.sale.aggregate({
-        where: { saleDate: { gte: monthStart } },
+        where: { saleDate: { gte: monthStart }, paymentStatus: "PAID" },
         _sum: { totalAmount: true },
       }),
       prisma.sale.findMany({
-        where: { saleDate: { gte: todayStart, lt: tomorrowStart } },
+        where: { saleDate: { gte: todayStart, lt: tomorrowStart }, paymentStatus: "PAID" },
         select: {
           id: true,
           saleNumber: true,

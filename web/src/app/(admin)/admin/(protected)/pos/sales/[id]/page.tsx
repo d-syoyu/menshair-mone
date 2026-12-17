@@ -3,10 +3,14 @@
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
+import { usePaymentMethods } from '@/lib/use-payment-methods';
 import {
   ArrowLeft,
   Edit2,
   Trash2,
+  Ban,
+  RotateCcw,
+  History,
   Calendar,
   Clock,
   User,
@@ -40,6 +44,16 @@ interface Payment {
   amount: number;
 }
 
+interface AuditLog {
+  id: string;
+  action: string;
+  changedField: string | null;
+  oldValue: string | null;
+  newValue: string | null;
+  reason: string | null;
+  createdAt: string;
+}
+
 interface Sale {
   id: string;
   saleNumber: string;
@@ -51,10 +65,16 @@ interface Sale {
   taxAmount: number;
   taxRate: number;
   discountAmount: number;
+  couponDiscount: number;
+  coupon: { id: string; code: string; name: string } | null;
   totalAmount: number;
   paymentMethod: string;
   paymentStatus: string;
   note: string | null;
+  cancelReason: string | null;
+  cancelledAt: string | null;
+  cancelledReservationId: string | null;
+  auditLogs: AuditLog[];
   createdAt: string;
   updatedAt: string;
   user: {
@@ -77,24 +97,11 @@ interface Sale {
   } | null;
 }
 
-const PAYMENT_METHOD_LABELS: Record<string, string> = {
-  CASH: '現金',
-  CREDIT_CARD: 'クレジットカード',
-  PAYPAY: 'PayPay',
-  LINE_PAY: 'LINE Pay',
-  RAKUTEN_PAY: '楽天ペイ',
-  AU_PAY: 'au PAY',
-  D_PAYMENT: 'd払い',
-  MERPAY: 'メルペイ',
-  BANK_TRANSFER: '銀行振込',
-  OTHER: 'その他',
-};
-
 const PAYMENT_STATUS_LABELS: Record<string, string> = {
   PENDING: '未払い',
   PAID: '支払済',
   REFUNDED: '返金済',
-  CANCELLED: 'キャンセル',
+  CANCELLED: '取消済み',
 };
 
 const PAYMENT_STATUS_STYLES: Record<string, string> = {
@@ -114,8 +121,10 @@ export default function SaleDetailPage() {
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
   const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
-  const [isStatusModalOpen, setIsStatusModalOpen] = useState(false);
-  const [newStatus, setNewStatus] = useState<string>('');
+  const [isCancelModalOpen, setIsCancelModalOpen] = useState(false);
+  const [cancelReason, setCancelReason] = useState('');
+  const [isCancelling, setIsCancelling] = useState(false);
+  const { labelOf } = usePaymentMethods();
 
   useEffect(() => {
     fetchSale();
@@ -168,25 +177,50 @@ export default function SaleDetailPage() {
     }
   };
 
-  const handleStatusChange = async () => {
-    if (!newStatus) return;
+  // 取消（SOGAと同じく、会計は消さずに取消済みとして残す）
+  const handleCancel = async () => {
+    if (!cancelReason.trim()) {
+      showError('取消理由を入力してください');
+      return;
+    }
+    setIsCancelling(true);
     try {
-      const res = await fetch(`/api/admin/sales/${saleId}`, {
-        method: 'PATCH',
+      const res = await fetch(`/api/admin/sales/${saleId}/cancel`, {
+        method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ paymentStatus: newStatus }),
+        body: JSON.stringify({ reason: cancelReason }),
       });
+      const data = await res.json();
       if (!res.ok) {
-        const data = await res.json();
         throw new Error(data.error || 'エラーが発生しました');
       }
-      const updatedSale = await res.json();
-      setSale(updatedSale);
-      showSuccess('ステータスを更新しました');
-      setIsStatusModalOpen(false);
+      setIsCancelModalOpen(false);
+      setCancelReason('');
+      await fetchSale();
+      showSuccess('会計を取り消しました。直した内容で登録するときは「再会計」を押してください');
     } catch (err) {
       showError(err instanceof Error ? err.message : 'エラーが発生しました');
+    } finally {
+      setIsCancelling(false);
     }
+  };
+
+  const describeAudit = (log: AuditLog) => {
+    if (log.action === 'CANCEL') return `取消（理由：${log.reason ?? ''}）`;
+    if (log.changedField === 'payments') {
+      const pretty = (v: string | null) =>
+        (v ?? '')
+          .split(', ')
+          .filter(Boolean)
+          .map((part) => {
+            const [code, amount] = part.split(':');
+            return `${labelOf(code)} ¥${Number(amount).toLocaleString()}`;
+          })
+          .join(' + ');
+      return `支払方法を変更：${pretty(log.oldValue)} → ${pretty(log.newValue)}`;
+    }
+    if (log.changedField === 'note') return '備考を変更';
+    return log.changedField ? `${log.changedField}を変更` : log.action;
   };
 
   const formatPrice = (price: number) => `¥${price.toLocaleString()}`;
@@ -248,34 +282,52 @@ export default function SaleDetailPage() {
               <h1 className="text-2xl font-medium mb-2">会計詳細</h1>
               <div className="flex items-center gap-3">
                 <span className="text-lg text-gray-600">{sale.saleNumber}</span>
-                <button
-                  onClick={() => {
-                    setNewStatus(sale.paymentStatus);
-                    setIsStatusModalOpen(true);
-                  }}
-                  className={`px-3 py-1 text-sm rounded-full cursor-pointer hover:opacity-80 transition-opacity ${
+                <span
+                  className={`px-3 py-1 text-sm rounded-full ${
                     PAYMENT_STATUS_STYLES[sale.paymentStatus] || 'bg-gray-100 text-gray-600'
                   }`}
                 >
                   {PAYMENT_STATUS_LABELS[sale.paymentStatus] || sale.paymentStatus}
-                </button>
+                </span>
               </div>
             </div>
             <div className="flex items-center gap-2">
-              <Link
-                href={`/admin/pos/sales/${sale.id}/edit`}
-                className="inline-flex items-center gap-2 px-4 py-2 text-gray-600 hover:bg-gray-100 rounded-lg transition-colors"
-              >
-                <Edit2 className="w-4 h-4" />
-                編集
-              </Link>
-              <button
-                onClick={() => setIsDeleteModalOpen(true)}
-                className="inline-flex items-center gap-2 px-4 py-2 text-red-500 hover:bg-red-50 rounded-lg transition-colors"
-              >
-                <Trash2 className="w-4 h-4" />
-                削除
-              </button>
+              {sale.paymentStatus === 'PAID' && (
+                <>
+                  <Link
+                    href={`/admin/pos/sales/${sale.id}/edit`}
+                    className="inline-flex items-center gap-2 px-4 py-2 text-gray-600 hover:bg-gray-100 rounded-lg transition-colors"
+                  >
+                    <Edit2 className="w-4 h-4" />
+                    支払方法・備考
+                  </Link>
+                  <button
+                    onClick={() => setIsCancelModalOpen(true)}
+                    className="inline-flex items-center gap-2 px-4 py-2 text-red-500 hover:bg-red-50 rounded-lg transition-colors"
+                  >
+                    <Ban className="w-4 h-4" />
+                    取消
+                  </button>
+                </>
+              )}
+              {sale.paymentStatus === 'CANCELLED' && (
+                <Link
+                  href={`/admin/pos/sales/new?from=${sale.id}`}
+                  className="inline-flex items-center gap-2 px-4 py-2 bg-[var(--color-accent)] text-white rounded-lg hover:opacity-90 transition-opacity"
+                >
+                  <RotateCcw className="w-4 h-4" />
+                  再会計
+                </Link>
+              )}
+              {sale.paymentStatus === 'PENDING' && (
+                <button
+                  onClick={() => setIsDeleteModalOpen(true)}
+                  className="inline-flex items-center gap-2 px-4 py-2 text-red-500 hover:bg-red-50 rounded-lg transition-colors"
+                >
+                  <Trash2 className="w-4 h-4" />
+                  削除
+                </button>
+              )}
             </div>
           </div>
         </div>
@@ -293,6 +345,18 @@ export default function SaleDetailPage() {
               {error}
             </div>
           )}
+
+        {sale.paymentStatus === 'CANCELLED' && (
+          <div className="mb-4 p-4 bg-gray-100 text-gray-700 rounded-lg">
+            <p className="font-medium flex items-center gap-2">
+              <Ban className="w-5 h-5" />
+              この会計は取り消されています（売上には含みません）
+            </p>
+            {sale.cancelReason && <p className="mt-1 ml-7 text-sm">理由：{sale.cancelReason}</p>}
+            {sale.cancelledAt && <p className="ml-7 text-sm text-gray-500">取消日時：{formatDateTime(sale.cancelledAt)}</p>}
+            <p className="mt-1 ml-7 text-sm text-gray-500">直した内容で登録するときは「再会計」を押してください。</p>
+          </div>
+        )}
 
         <div className="space-y-6">
           {/* Sale Info Card */}
@@ -428,6 +492,12 @@ export default function SaleDetailPage() {
                   <span>-{formatPrice(sale.discountAmount)}</span>
                 </div>
               )}
+              {sale.couponDiscount > 0 && (
+                <div className="flex items-center justify-between text-red-600">
+                  <span>クーポン割引{sale.coupon ? `（${sale.coupon.code}）` : ''}</span>
+                  <span>-{formatPrice(sale.couponDiscount)}</span>
+                </div>
+              )}
               <div className="flex items-center justify-between text-sm text-gray-500">
                 <span>（うち消費税 {sale.taxRate}%）</span>
                 <span>{formatPrice(sale.taxAmount)}</span>
@@ -451,7 +521,7 @@ export default function SaleDetailPage() {
                   >
                     <span className="flex items-center gap-2">
                       <CreditCard className="w-4 h-4 text-gray-400" />
-                      {PAYMENT_METHOD_LABELS[payment.paymentMethod] || payment.paymentMethod}
+                      {labelOf(payment.paymentMethod)}
                     </span>
                     <span className="font-medium">{formatPrice(payment.amount)}</span>
                   </div>
@@ -465,6 +535,24 @@ export default function SaleDetailPage() {
             <div className="bg-white rounded-xl shadow-sm p-6">
               <h2 className="text-lg font-medium mb-4">備考</h2>
               <p className="text-gray-600 whitespace-pre-wrap">{sale.note}</p>
+            </div>
+          )}
+
+          {/* History */}
+          {sale.auditLogs && sale.auditLogs.length > 0 && (
+            <div className="bg-white rounded-xl shadow-sm p-6">
+              <h2 className="text-lg font-medium mb-4 flex items-center gap-2">
+                <History className="w-5 h-5 text-[var(--color-gold)]" />
+                変更履歴
+              </h2>
+              <ul className="space-y-2 text-sm">
+                {sale.auditLogs.map((log) => (
+                  <li key={log.id} className="flex gap-3">
+                    <span className="text-gray-400 whitespace-nowrap">{formatDateTime(log.createdAt)}</span>
+                    <span className="text-gray-700">{describeAudit(log)}</span>
+                  </li>
+                ))}
+              </ul>
             </div>
           )}
 
@@ -514,64 +602,56 @@ export default function SaleDetailPage() {
           </div>
         )}
 
-      {/* Status Change Modal */}
-        {isStatusModalOpen && (
+      {/* Cancel Modal */}
+        {isCancelModalOpen && (
           <div className="fixed inset-0 z-50 flex items-center justify-center">
             <div
               className="absolute inset-0 bg-black/50"
-              onClick={() => setIsStatusModalOpen(false)}
+              onClick={() => !isCancelling && setIsCancelModalOpen(false)}
              />
             <div className="relative bg-white rounded-lg shadow-xl w-full max-w-sm md:max-w-md mx-4">
               <div className="p-6">
                 <div className="flex items-center justify-between mb-4">
-                  <h3 className="text-lg font-medium">ステータス変更</h3>
+                  <h3 className="text-lg font-medium">会計の取消</h3>
                   <button
-                    onClick={() => setIsStatusModalOpen(false)}
+                    onClick={() => setIsCancelModalOpen(false)}
+                    disabled={isCancelling}
                     className="p-1 text-gray-400 hover:text-gray-600 transition-colors"
                   >
                     <X className="w-5 h-5" />
                   </button>
                 </div>
-                <div className="space-y-2 mb-6">
-                  {Object.entries(PAYMENT_STATUS_LABELS).map(([value, label]) => (
-                    <label
-                      key={value}
-                      className={`flex items-center gap-3 p-3 rounded-lg cursor-pointer transition-colors ${
-                        newStatus === value
-                          ? 'bg-[var(--color-accent)]/10 border-2 border-[var(--color-accent)]'
-                          : 'bg-gray-50 border-2 border-transparent hover:bg-gray-100'
-                      }`}
-                    >
-                      <input
-                        type="radio"
-                        name="status"
-                        value={value}
-                        checked={newStatus === value}
-                        onChange={(e) => setNewStatus(e.target.value)}
-                        className="sr-only"
-                      />
-                      <span
-                        className={`px-2 py-0.5 text-xs rounded ${
-                          PAYMENT_STATUS_STYLES[value] || 'bg-gray-100 text-gray-600'
-                        }`}
-                      >
-                        {label}
-                      </span>
-                    </label>
-                  ))}
-                </div>
+                <p className="text-sm text-gray-600 mb-2">
+                  会計「{sale.saleNumber}」を取り消します。会計は消えずに「取消済み」として残り、売上から外れます。
+                </p>
+                <ul className="text-sm text-gray-500 mb-4 list-disc ml-5 space-y-1">
+                  {sale.reservation && <li>予約は「確定」に戻り、もう一度その予約から会計できます</li>}
+                  {sale.couponDiscount > 0 && <li>クーポンの利用回数を戻します</li>}
+                  <li>金額や明細を直すときは、取消のあと「再会計」で登録し直します</li>
+                </ul>
+                <label className="block text-sm font-medium text-gray-700 mb-1">取消理由（必須）</label>
+                <textarea
+                  value={cancelReason}
+                  onChange={(e) => setCancelReason(e.target.value)}
+                  rows={3}
+                  maxLength={500}
+                  placeholder="例：金額の入力間違い"
+                  className="w-full px-3 py-2 border border-gray-200 rounded-lg bg-white text-gray-900 placeholder:text-gray-400 focus:outline-none focus:border-[var(--color-accent)] mb-4"
+                />
                 <div className="flex justify-end gap-3">
                   <button
-                    onClick={() => setIsStatusModalOpen(false)}
+                    onClick={() => setIsCancelModalOpen(false)}
+                    disabled={isCancelling}
                     className="px-4 py-2 text-gray-600 hover:bg-gray-100 rounded-lg transition-colors"
                   >
-                    キャンセル
+                    やめる
                   </button>
                   <button
-                    onClick={handleStatusChange}
-                    className="px-4 py-2 bg-[var(--color-accent)] text-white rounded-lg hover:opacity-90 transition-opacity"
+                    onClick={handleCancel}
+                    disabled={isCancelling || !cancelReason.trim()}
+                    className="px-4 py-2 bg-red-500 text-white rounded-lg hover:bg-red-600 transition-colors disabled:opacity-50"
                   >
-                    変更する
+                    {isCancelling ? '取り消し中...' : '取り消す'}
                   </button>
                 </div>
               </div>

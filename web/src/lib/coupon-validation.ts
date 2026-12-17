@@ -147,7 +147,7 @@ export async function validateCoupon(
 
   // 6. 初回来店限定チェック
   if (customerId && coupon.onlyFirstTime) {
-    const saleCount = await prisma.sale.count({ where: { userId: customerId } });
+    const saleCount = await prisma.sale.count({ where: { userId: customerId, paymentStatus: "PAID" } });
     if (saleCount > 0) {
       return {
         valid: false,
@@ -158,7 +158,7 @@ export async function validateCoupon(
 
   // 7. リピーター限定チェック
   if (customerId && coupon.onlyReturning) {
-    const saleCount = await prisma.sale.count({ where: { userId: customerId } });
+    const saleCount = await prisma.sale.count({ where: { userId: customerId, paymentStatus: "PAID" } });
     if (saleCount === 0) {
       return {
         valid: false,
