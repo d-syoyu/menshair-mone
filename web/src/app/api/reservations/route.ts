@@ -5,7 +5,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { auth } from "@/lib/auth";
 import { createReservationSchema } from "@/lib/validations";
-import { CLOSED_DAY, getBusinessHours } from "@/constants/salon";
+import { getBusinessHours } from "@/constants/salon";
 import { isWithinBookingWindow } from "@/constants/booking";
 import { addDaysToDbDate, dbDateToJstDateString, getJstMonthRange, getJstWeekday, parseLocalDate } from "@/lib/date-utils";
 import { validateCoupon } from "@/lib/coupon-validation";
@@ -198,8 +198,15 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // 定休日チェック
-    if (getJstWeekday(date) === CLOSED_DAY) {
+    // 定休日チェック（管理画面の定休日設定を見る。定休日でも特別営業日なら受け付ける）
+    const closedDaysSetting = await prisma.settings.findUnique({
+      where: { key: "closed_days" },
+    });
+    const closedDays: number[] = closedDaysSetting ? JSON.parse(closedDaysSetting.value) : [1];
+    if (
+      closedDays.includes(getJstWeekday(date)) &&
+      !(await prisma.specialOpenDay.findFirst({ where: { date } }))
+    ) {
       return NextResponse.json(
         { error: "申し訳ございません。定休日のため予約できません" },
         { status: 400 }

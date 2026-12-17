@@ -80,7 +80,7 @@ export const calculateEndTime = (startTime: string, durationMinutes: number): st
   return minutesToTime(endMinutes);
 };
 
-// 月曜日かどうかをチェック
+// 初期設定の定休日（月曜）かどうか。管理画面の定休日設定・特別営業日は見ないので、予約可否の判定には使わない。
 export const isClosedDay = (date: Date): boolean => {
   return getJstWeekday(date) === BOOKING_CONFIG.closedDayOfWeek;
 };
@@ -100,7 +100,9 @@ export const canCancel = (reservationDate: Date): boolean => {
   return now < deadline;
 };
 
-// 予約可能日かどうかをチェック
+// 予約受付期間内かどうかをチェック（過去日でなく、受付期間を超えていないか）。
+// 定休日・特別営業日・不定休はここでは見ない。管理画面の設定（DB）で決まるため、各APIがDBを見て判定する。
+// ここで曜日を決め打ちすると、定休日に入れた特別営業日まで予約できなくなる。
 export const isBookableDate = (date: Date): boolean => {
   const today = getJstTodayDbDate();
   const todayString = dbDateToJstDateString(today);
@@ -108,9 +110,6 @@ export const isBookableDate = (date: Date): boolean => {
 
   // 過去日はNG
   if (targetDateString < todayString) return false;
-
-  // 定休日はNG
-  if (isClosedDay(date)) return false;
 
   // 予約可能期間を超えていたらNG
   const maxDate = new Date(today);
