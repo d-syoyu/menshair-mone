@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
+import { usePaymentMethods } from '@/lib/use-payment-methods';
 import {
   ArrowLeft,
   Plus,
@@ -59,24 +60,11 @@ interface Sale {
   payments: Payment[];
 }
 
-const PAYMENT_METHOD_LABELS: Record<string, string> = {
-  CASH: '現金',
-  CREDIT_CARD: 'クレジットカード',
-  PAYPAY: 'PayPay',
-  LINE_PAY: 'LINE Pay',
-  RAKUTEN_PAY: '楽天ペイ',
-  AU_PAY: 'au PAY',
-  D_PAYMENT: 'd払い',
-  MERPAY: 'メルペイ',
-  BANK_TRANSFER: '銀行振込',
-  OTHER: 'その他',
-};
-
 const PAYMENT_STATUS_LABELS: Record<string, string> = {
   PENDING: '未払い',
   PAID: '支払済',
   REFUNDED: '返金済',
-  CANCELLED: 'キャンセル',
+  CANCELLED: '取消済み',
 };
 
 const PAGE_SIZE = 50;
@@ -89,6 +77,7 @@ const PAYMENT_STATUS_STYLES: Record<string, string> = {
 };
 
 export default function SalesListPage() {
+  const { methods: paymentMethodOptions, labelOf } = usePaymentMethods();
   const [sales, setSales] = useState<Sale[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -303,9 +292,9 @@ export default function SalesListPage() {
                 className="w-full px-3 py-2 border border-gray-200 rounded-lg bg-white text-gray-900 focus:outline-none focus:border-[var(--color-accent)]"
               >
                 <option value="">すべて</option>
-                {Object.entries(PAYMENT_METHOD_LABELS).map(([value, label]) => (
-                  <option key={value} value={value}>
-                    {label}
+                {paymentMethodOptions.map((m) => (
+                  <option key={m.code} value={m.code}>
+                    {m.displayName}
                   </option>
                 ))}
               </select>
@@ -371,7 +360,7 @@ export default function SalesListPage() {
                             </div>
                             <div className="flex items-center gap-2">
                               <CreditCard className="w-4 h-4" />
-                              <span>{PAYMENT_METHOD_LABELS[sale.paymentMethod] || sale.paymentMethod}</span>
+                              <span>{labelOf(sale.paymentMethod)}</span>
                             </div>
                             <p className="text-gray-500">{getItemsSummary(sale.items)}</p>
                           </div>
@@ -401,20 +390,25 @@ export default function SalesListPage() {
                             >
                               <Eye className="w-4 h-4" />
                             </Link>
-                            <Link
-                              href={`/admin/pos/sales/${sale.id}/edit`}
-                              className="p-2 text-gray-400 hover:text-gray-600 hover:bg-gray-100 rounded-lg transition-colors"
-                              title="編集"
-                            >
-                              <Edit2 className="w-4 h-4" />
-                            </Link>
-                            <button
-                              onClick={() => openDeleteModal(sale.id, sale.saleNumber)}
-                              className="p-2 text-gray-400 hover:text-red-500 hover:bg-red-50 rounded-lg transition-colors"
-                              title="削除"
-                            >
-                              <Trash2 className="w-4 h-4" />
-                            </button>
+                            {sale.paymentStatus === 'PAID' && (
+                              <Link
+                                href={`/admin/pos/sales/${sale.id}/edit`}
+                                className="p-2 text-gray-400 hover:text-gray-600 hover:bg-gray-100 rounded-lg transition-colors"
+                                title="支払方法・備考の変更"
+                              >
+                                <Edit2 className="w-4 h-4" />
+                              </Link>
+                            )}
+                            {/* 支払済み・取消済みの会計は消さない（取消は会計詳細から） */}
+                            {sale.paymentStatus === 'PENDING' && (
+                              <button
+                                onClick={() => openDeleteModal(sale.id, sale.saleNumber)}
+                                className="p-2 text-gray-400 hover:text-red-500 hover:bg-red-50 rounded-lg transition-colors"
+                                title="削除"
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            )}
                           </div>
                         </div>
                       </div>
@@ -470,7 +464,7 @@ export default function SalesListPage() {
                                 {sale.payments.map((payment) => (
                                   <div key={payment.id} className="flex items-center justify-between text-sm">
                                     <span className="text-gray-600">
-                                      {PAYMENT_METHOD_LABELS[payment.paymentMethod] || payment.paymentMethod}
+                                      {labelOf(payment.paymentMethod)}
                                     </span>
                                     <span>{formatPrice(payment.amount)}</span>
                                   </div>

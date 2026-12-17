@@ -4,6 +4,7 @@ import { useEffect, useState, useMemo } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { formatJstDate, getJstDateString, getJstTimeString, getJstWeekday } from '@/lib/date-utils';
+import { buildRecheckoutPrefill, type RecheckoutSaleItem } from '@/lib/sale-recheckout';
 import {
   ArrowLeft,
   ArrowRight,
@@ -216,6 +217,9 @@ export default function NewSalePage() {
   const [saleTime, setSaleTime] = useState(() => getJstTimeString());
   const [note, setNote] = useState('');
 
+  // 再会計（取消した会計の内容で開き直した時）
+  const [recheckout, setRecheckout] = useState<{ saleNumber: string; warnings: string[] } | null>(null);
+
   // ========== データ取得 ==========
 
   useEffect(() => {
@@ -240,6 +244,16 @@ export default function NewSalePage() {
         if (methods.length > 0) {
           setPayments([{ paymentMethod: methods[0].code, amount: 0 }]);
         }
+
+        // 再会計：/admin/pos/sales/new?from=<取消した会計のID>
+        const fromSaleId = new URLSearchParams(window.location.search).get('from');
+        if (fromSaleId) {
+          await applyRecheckout(fromSaleId, {
+            menus: Array.isArray(data.menus) ? data.menus : [],
+            products: Array.isArray(data.products) ? data.products : [],
+            paymentMethodCodes: methods.map((m: PaymentMethodSetting) => m.code),
+          });
+        }
       } catch (err) {
         console.error('Failed to fetch POS bootstrap data:', err);
         setError('会計初期データの取得に失敗しました');
@@ -250,6 +264,74 @@ export default function NewSalePage() {
 
     fetchBootstrap();
   }, []);
+
+  // 取消した会計の内容を入れ直す（新しい会計として登録する）
+  const applyRecheckout = async (
+    fromSaleId: string,
+    master: Parameters<typeof buildRecheckoutPrefill>[1]
+  ) => {
+    const res = await fetch(`/api/admin/sales/${encodeURIComponent(fromSaleId)}/recheckout`);
+    const data = await res.json();
+    if (!res.ok) {
+      setError(data.error || '再会計の準備に失敗しました');
+      return;
+    }
+    const sale = data.sale as {
+      saleNumber: string;
+      userId: string | null;
+      customerName: string | null;
+      customerPhone: string | null;
+      saleDate: string;
+      saleTime: string;
+      note: string | null;
+      discountAmount: number;
+      couponDiscount: number;
+      coupon: { id: string; code: string; name: string } | null;
+      items: RecheckoutSaleItem[];
+      payments: PaymentEntry[];
+    };
+    const prefill = buildRecheckoutPrefill(sale, master);
+
+    if (data.reservation) {
+      setSourceType('reservation');
+      setSelectedReservation(data.reservation as Reservation);
+    } else {
+      setSourceType('walkin');
+    }
+    setSelectedUserId(sale.userId);
+    setCustomerName(sale.customerName || '');
+    setCustomerPhone(sale.customerPhone || '');
+
+    setSelectedMenuIds(prefill.selectedMenuIds);
+    setCustomMenuPrices(prefill.customMenuPrices);
+    setProductQuantities(prefill.productQuantities);
+
+    setSelectedDiscount(null);
+    setCustomDiscountAmount(sale.discountAmount);
+    if (sale.coupon && sale.couponDiscount > 0) {
+      setCouponCode(sale.coupon.code);
+      // 登録時に使えるかをもう一度確かめる（利用回数は取消で戻してある）
+      setAppliedCoupon({
+        id: sale.coupon.id,
+        code: sale.coupon.code,
+        name: sale.coupon.name,
+        type: 'FIXED',
+        value: sale.couponDiscount,
+        discountAmount: sale.couponDiscount,
+        message: `¥${sale.couponDiscount.toLocaleString()}割引（取消した会計から）`,
+      });
+    }
+
+    if (prefill.payments.length > 0) setPayments(prefill.payments);
+    setSaleDate(sale.saleDate);
+    setSaleTime(sale.saleTime);
+    setNote(sale.note || '');
+
+    setRecheckout({
+      saleNumber: sale.saleNumber,
+      warnings: [...(data.reservationNotice ? [data.reservationNotice as string] : []), ...prefill.warnings],
+    });
+  };
 
   const fetchMenus = async () => {
     try {
@@ -865,6 +947,21 @@ export default function NewSalePage() {
         </div>
 
         {/* 通知 */}
+          {recheckout && (
+            <div className="mb-4 p-4 bg-amber-50 text-amber-800 rounded-lg">
+              <p className="flex items-center gap-2 font-medium">
+                <Receipt className="w-5 h-5 flex-shrink-0" />
+                取消した会計（{recheckout.saleNumber}）の内容で再会計しています。内容を確かめて登録してください。
+              </p>
+              {recheckout.warnings.length > 0 && (
+                <ul className="mt-2 ml-7 list-disc text-sm space-y-1">
+                  {recheckout.warnings.map((w) => (
+                    <li key={w}>{w}</li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
           {error && (
             <div className="mb-4 p-4 bg-red-50 text-red-700 rounded-lg flex items-center gap-2">
               <AlertTriangle className="w-5 h-5 flex-shrink-0" />

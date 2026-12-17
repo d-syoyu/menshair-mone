@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
+import { usePaymentMethods } from '@/lib/use-payment-methods';
 import {
   ArrowLeft,
   TrendingUp,
@@ -47,22 +48,10 @@ interface Stats {
   monthSales: number;
 }
 
-const PAYMENT_METHOD_LABELS: Record<string, string> = {
-  CASH: '現金',
-  CREDIT_CARD: 'クレジットカード',
-  PAYPAY: 'PayPay',
-  LINE_PAY: 'LINE Pay',
-  RAKUTEN_PAY: '楽天ペイ',
-  AU_PAY: 'au PAY',
-  D_PAYMENT: 'd払い',
-  MERPAY: 'メルペイ',
-  BANK_TRANSFER: '銀行振込',
-  OTHER: 'その他',
-};
-
 const WEEKDAYS = ['日', '月', '火', '水', '木', '金', '土'];
 
 export default function POSDashboard() {
+  const { labelOf } = usePaymentMethods();
   const [todaySales, setTodaySales] = useState<Sale[]>([]);
   const [stats, setStats] = useState<Stats | null>(null);
   const [isLoading, setIsLoading] = useState(true);
@@ -308,7 +297,7 @@ export default function POSDashboard() {
                       </p>
                       <div className="flex items-center gap-2 text-xs text-gray-500">
                         <CreditCard className="w-3.5 h-3.5" />
-                        <span>{PAYMENT_METHOD_LABELS[sale.paymentMethod] || sale.paymentMethod}</span>
+                        <span>{labelOf(sale.paymentMethod)}</span>
                       </div>
                     </div>
 

@@ -114,13 +114,13 @@ async function validateCouponForReservation({
     }
   }
   if (customerId && coupon.onlyFirstTime) {
-    const saleCount = await prisma.sale.count({ where: { userId: customerId } });
+    const saleCount = await prisma.sale.count({ where: { userId: customerId, paymentStatus: "PAID" } });
     if (saleCount > 0) {
       throw new Error("初回来店限定のクーポンです");
     }
   }
   if (customerId && coupon.onlyReturning) {
-    const saleCount = await prisma.sale.count({ where: { userId: customerId } });
+    const saleCount = await prisma.sale.count({ where: { userId: customerId, paymentStatus: "PAID" } });
     if (saleCount === 0) {
       throw new Error("リピーター限定のクーポンです");
     }

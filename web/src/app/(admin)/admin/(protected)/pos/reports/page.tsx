@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
+import { usePaymentMethods } from '@/lib/use-payment-methods';
 import dynamic from 'next/dynamic';
 import { addDaysToDbDate, getJstDateParts, getJstDateString, jstDateStringToDbDate } from '@/lib/date-utils';
 import {
@@ -33,19 +34,6 @@ const Tooltip = dynamic(() => import('recharts').then((module) => module.Tooltip
 const ResponsiveContainer = dynamic(() => import('recharts').then((module) => module.ResponsiveContainer), { ssr: false });
 const Legend = dynamic(() => import('recharts').then((module) => module.Legend), { ssr: false });
 const CartesianGrid = dynamic(() => import('recharts').then((module) => module.CartesianGrid), { ssr: false });
-
-const PAYMENT_METHOD_LABELS: Record<string, string> = {
-  CASH: '現金',
-  CREDIT_CARD: 'クレカ',
-  PAYPAY: 'PayPay',
-  LINE_PAY: 'LINE Pay',
-  RAKUTEN_PAY: '楽天ペイ',
-  AU_PAY: 'au PAY',
-  D_PAYMENT: 'd払い',
-  MERPAY: 'メルペイ',
-  BANK_TRANSFER: '振込',
-  OTHER: 'その他',
-};
 
 const COLORS = [
   '#1F3D30',
@@ -139,6 +127,7 @@ interface AnalyticsData {
 }
 
 export default function ReportsPage() {
+  const { labelOf } = usePaymentMethods();
   const [activeTab, setActiveTab] = useState<TabType>('daily');
   const todayDateString = getJstDateString();
 
@@ -386,7 +375,7 @@ export default function ReportsPage() {
                         <ResponsiveContainer width="100%" height="100%">
                           <PieChart>
                             <Pie
-                              data={Object.entries(dailyReport.paymentMethodBreakdown).map(([m, d]) => ({ name: PAYMENT_METHOD_LABELS[m] || m, value: d.amount }))}
+                              data={Object.entries(dailyReport.paymentMethodBreakdown).map(([m, d]) => ({ name: labelOf(m), value: d.amount }))}
                               cx="50%" cy="50%" innerRadius={60} outerRadius={80} paddingAngle={2} dataKey="value"
                             >
                               {Object.keys(dailyReport.paymentMethodBreakdown).map((_, i) => <Cell key={i} fill={COLORS[i % COLORS.length]} />)}
@@ -430,7 +419,7 @@ export default function ReportsPage() {
                           </div>
                           <div className="text-right">
                             <p className="font-medium text-[var(--color-gold)]">{formatPrice(sale.totalAmount)}</p>
-                            <p className="text-xs text-gray-500">{PAYMENT_METHOD_LABELS[sale.paymentMethod] || sale.paymentMethod}</p>
+                            <p className="text-xs text-gray-500">{labelOf(sale.paymentMethod)}</p>
                           </div>
                         </Link>
                       ))}
@@ -506,7 +495,7 @@ export default function ReportsPage() {
                         <ResponsiveContainer width="100%" height="100%">
                           <PieChart>
                             <Pie
-                              data={Object.entries(monthlyReport.paymentMethodBreakdown).map(([m, d]) => ({ name: PAYMENT_METHOD_LABELS[m] || m, value: d.amount }))}
+                              data={Object.entries(monthlyReport.paymentMethodBreakdown).map(([m, d]) => ({ name: labelOf(m), value: d.amount }))}
                               cx="50%" cy="50%" innerRadius={60} outerRadius={80} paddingAngle={2} dataKey="value"
                             >
                               {Object.keys(monthlyReport.paymentMethodBreakdown).map((_, i) => <Cell key={i} fill={COLORS[i % COLORS.length]} />)}
@@ -598,7 +587,7 @@ export default function ReportsPage() {
                             <div className="flex items-center gap-3">
                               <div className="w-3 h-3 rounded" style={{ backgroundColor: COLORS[i % COLORS.length] }} />
                               <div>
-                                <p className="font-medium">{PAYMENT_METHOD_LABELS[item.method] || item.method}</p>
+                                <p className="font-medium">{labelOf(item.method)}</p>
                                 <p className="text-sm text-gray-500">{item.count}件</p>
                               </div>
                             </div>
