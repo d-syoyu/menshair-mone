@@ -19,20 +19,9 @@ const saleItemSchema = z.object({
   unitPrice: z.number().int().min(0),
 });
 
-// 支払詳細スキーマ
+// 支払詳細スキーマ（支払方法は管理画面で追加・変更できるため、コードはDBの設定と照合する）
 const paymentSchema = z.object({
-  paymentMethod: z.enum([
-    "CASH",
-    "CREDIT_CARD",
-    "PAYPAY",
-    "LINE_PAY",
-    "RAKUTEN_PAY",
-    "AU_PAY",
-    "D_PAYMENT",
-    "MERPAY",
-    "BANK_TRANSFER",
-    "OTHER",
-  ]),
+  paymentMethod: z.string().min(1, "支払方法は必須です"),
   amount: z.number().int().positive(),
 });
 
@@ -154,17 +143,15 @@ export async function PATCH(
       const items = data.items || existingSale.items;
       const discountAmount = data.discountAmount ?? existingSale.discountAmount;
 
-      // 小計計算
+      // 小計計算（税込）
       const subtotal = items.reduce((sum, item) => {
         return sum + item.unitPrice * item.quantity;
       }, 0);
 
-      // 税額計算
-      const taxableAmount = Math.max(0, subtotal - discountAmount);
-      const taxAmount = Math.floor(taxableAmount * (existingSale.taxRate / 100));
-
-      // 合計金額
-      const totalAmount = taxableAmount + taxAmount;
+      // 登録時（POST /api/admin/sales）と同じ内税方式：
+      // 合計 = 税込小計 − 店頭割引 − クーポン割引、消費税はそこから逆算する
+      const totalAmount = Math.max(0, subtotal - discountAmount - existingSale.couponDiscount);
+      const taxAmount = Math.floor(totalAmount * existingSale.taxRate / (100 + existingSale.taxRate));
 
       updateData = {
         subtotal,
@@ -182,6 +169,25 @@ export async function PATCH(
       if (paymentTotal !== totalAmount) {
         return NextResponse.json(
           { error: `支払総額が合計金額と一致しません（支払: ¥${paymentTotal}, 合計: ¥${totalAmount}）` },
+          { status: 400 }
+        );
+      }
+
+      // 知らない支払方法は受け付けない。今は無効にしてある支払方法でも、
+      // この会計で既に使っているものはそのまま保存できるようにする。
+      const usedCodes = [...new Set(data.payments.map((p) => p.paymentMethod))];
+      const knownMethods = await prisma.paymentMethodSetting.findMany({
+        where: { code: { in: usedCodes } },
+        select: { code: true },
+      });
+      const allowed = new Set([
+        ...knownMethods.map((m) => m.code),
+        ...existingSale.payments.map((p) => p.paymentMethod),
+      ]);
+      const unknown = usedCodes.find((code) => !allowed.has(code));
+      if (unknown) {
+        return NextResponse.json(
+          { error: `支払方法「${unknown}」は登録されていません` },
           { status: 400 }
         );
       }

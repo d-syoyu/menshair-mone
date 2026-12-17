@@ -47,6 +47,7 @@ interface Sale {
   taxAmount: number;
   taxRate: number;
   discountAmount: number;
+  couponDiscount: number;
   totalAmount: number;
   paymentMethod: string;
   paymentStatus: string;
@@ -312,6 +313,9 @@ export default function EditSalePage() {
     return subtotal;
   };
 
+  // 登録時に適用したクーポン割引（この画面では変更しない）
+  const couponDiscount = sale?.couponDiscount ?? 0;
+
   const getDiscountAmount = () => {
     if (selectedDiscount) {
       const subtotal = calculateSubtotal();
@@ -328,7 +332,7 @@ export default function EditSalePage() {
   const calculateTax = () => {
     const subtotal = calculateSubtotal(); // 税込小計
     const discount = getDiscountAmount();
-    const taxInclusiveAmount = Math.max(0, subtotal - discount);
+    const taxInclusiveAmount = Math.max(0, subtotal - discount - couponDiscount);
     // 内税計算: 税込金額 × 税率 ÷ (100 + 税率)
     return Math.floor(taxInclusiveAmount * taxRate / (100 + taxRate));
   };
@@ -336,8 +340,8 @@ export default function EditSalePage() {
   const calculateTotal = () => {
     const subtotal = calculateSubtotal(); // 税込小計
     const discount = getDiscountAmount();
-    // 内税方式なので、税込価格から割引を引くだけ
-    return Math.max(0, subtotal - discount);
+    // 内税方式なので、税込価格から割引（店頭割引・登録時のクーポン割引）を引くだけ
+    return Math.max(0, subtotal - discount - couponDiscount);
   };
 
   const handleAddPayment = () => {
@@ -844,6 +848,12 @@ export default function EditSalePage() {
                 <div className="flex items-center justify-between text-sm text-red-600">
                   <span>割引</span>
                   <span>-{formatPrice(getDiscountAmount())}</span>
+                </div>
+              )}
+              {couponDiscount > 0 && (
+                <div className="flex items-center justify-between text-sm text-red-600">
+                  <span>クーポン割引</span>
+                  <span>-{formatPrice(couponDiscount)}</span>
                 </div>
               )}
               <div className="flex items-center justify-between text-xl font-medium pt-2 border-t border-gray-200">
