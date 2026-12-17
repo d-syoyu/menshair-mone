@@ -7,9 +7,23 @@ import type { NextRequest } from "next/server";
 import { getToken } from "next-auth/jwt";
 import { SESSION_COOKIE_NAME, SESSION_COOKIE_SECURE } from "@/lib/auth-constants";
 import { adminTokenFresh } from "@/lib/admin-session";
+import { CLOSED_MESSAGE, CLOSED_PAGE_HTML, decideClosedSite, siteClosed } from "@/lib/site-closed";
+
+// 以前の matcher（ログインの確認が要るパス）。移行後に止めるため matcher はすべてのパスに広げた。
+const AUTH_GUARDED = /^\/(?:login|register|booking|mypage|admin|api\/admin)(?:\/|$)/;
 
 export async function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
+
+  if (siteClosed()) {
+    const decision = decideClosedSite(request.method, pathname);
+    if (decision === "skip-cron") return NextResponse.json({ skipped: "site closed" });
+    if (decision === "reject-write") return NextResponse.json({ error: CLOSED_MESSAGE }, { status: 503 });
+    if (decision === "closed-page") {
+      return new NextResponse(CLOSED_PAGE_HTML, { status: 503, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
+    }
+  }
+  if (!AUTH_GUARDED.test(pathname)) return NextResponse.next();
 
   const token = await getToken({
     req: request,
@@ -68,13 +82,5 @@ export async function proxy(request: NextRequest) {
 }
 
 export const config = {
-  matcher: [
-    "/login",
-    "/register",
-    "/booking/:path*",
-    "/mypage/:path*",
-    "/admin",
-    "/admin/:path*",
-    "/api/admin/:path*",
-  ],
+  matcher: ["/((?!_next/static|_next/image|.*\\.(?:ico|png|jpg|jpeg|gif|svg|webp|avif|woff2?|txt|xml|json)$).*)"],
 };
