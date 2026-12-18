@@ -5,7 +5,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { auth } from "@/lib/auth";
 import { createReservationSchema } from "@/lib/validations";
-import { getBusinessHours } from "@/constants/salon";
+import { resolveDayHours } from "@/lib/special-open-hours";
 import { isWithinBookingWindow } from "@/constants/booking";
 import { addDaysToDbDate, dbDateToJstDateString, getJstMonthRange, getJstWeekday, parseLocalDate } from "@/lib/date-utils";
 import { validateCoupon } from "@/lib/coupon-validation";
@@ -203,10 +203,11 @@ export async function POST(request: NextRequest) {
       where: { key: "closed_days" },
     });
     const closedDays: number[] = closedDaysSetting ? JSON.parse(closedDaysSetting.value) : [1];
-    if (
-      closedDays.includes(getJstWeekday(date)) &&
-      !(await prisma.specialOpenDay.findFirst({ where: { date } }))
-    ) {
+    const specialOpenRanges = await prisma.specialOpenDay.findMany({
+      where: { date },
+      select: { startTime: true, endTime: true },
+    });
+    if (closedDays.includes(getJstWeekday(date)) && specialOpenRanges.length === 0) {
       return NextResponse.json(
         { error: "申し訳ございません。定休日のため予約できません" },
         { status: 400 }
@@ -240,10 +241,16 @@ export async function POST(request: NextRequest) {
     const totalPrice = menus.reduce((sum, menu) => sum + menu.price, 0);
     const totalDuration = menus.reduce((sum, menu) => sum + menu.duration, 0);
     const menuSummary = menus.map((m) => m.name).join("、");
-    // 営業時間を取得（曜日別）
-    const businessHours = getBusinessHours(date);
+    // 営業時間を取得（特別営業日に時間帯があればその時間帯、なければ曜日別）
+    const { businessHours, gaps } = resolveDayHours(date, specialOpenRanges);
 
-    // 最終受付時間チェック
+    // 開店前・最終受付後は受けない
+    if (startTime < businessHours.open) {
+      return NextResponse.json(
+        { error: `この日の受付は${businessHours.open}からです` },
+        { status: 400 }
+      );
+    }
     if (startTime > businessHours.lastBooking) {
       return NextResponse.json(
         { error: `最終受付は${businessHours.lastBooking}です` },
@@ -259,6 +266,13 @@ export async function POST(request: NextRequest) {
     const endTime = `${endHours.toString().padStart(2, "0")}:${endMins
       .toString()
       .padStart(2, "0")}`;
+    // 閉店を過ぎる予約・特別営業日の時間帯の間にかかる予約は受けない（空き枠の画面と同じ決まり）
+    if (endTime > businessHours.close || gaps.some((gap) => startTime < gap.endTime && endTime > gap.startTime)) {
+      return NextResponse.json(
+        { error: "この時間からでは営業時間内に終わらないため、予約できません" },
+        { status: 400 }
+      );
+    }
     const weekday = getJstWeekday(date);
 
     // クーポン検証（任意）

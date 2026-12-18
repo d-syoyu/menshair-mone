@@ -14,6 +14,8 @@ export type PublicHolidays = {
   holidays: { date: string; startTime: string | null; endTime: string | null }[];
   closedDays: number[];
   specialOpenDays: string[];
+  /** 特別営業日の時間帯（時間帯のない終日営業は startTime・endTime が null）。 */
+  specialOpenHours: { date: string; startTime: string | null; endTime: string | null }[];
 };
 
 export const getPublicHolidays = unstable_cache(
@@ -30,7 +32,7 @@ export const getPublicHolidays = unstable_cache(
       prisma.settings.findUnique({ where: { key: "closed_days" } }),
       prisma.specialOpenDay.findMany({
         where,
-        select: { date: true },
+        select: { date: true, startTime: true, endTime: true },
         orderBy: { date: "asc" },
       }),
     ]);
@@ -42,9 +44,14 @@ export const getPublicHolidays = unstable_cache(
         endTime: holiday.endTime,
       })),
       closedDays: closedDaysSetting ? JSON.parse(closedDaysSetting.value) : [1],
-      specialOpenDays: specialOpenDays.map((day) => dbDateToJstDateString(day.date)),
+      specialOpenDays: [...new Set(specialOpenDays.map((day) => dbDateToJstDateString(day.date)))],
+      specialOpenHours: specialOpenDays.map((day) => ({
+        date: dbDateToJstDateString(day.date),
+        startTime: day.startTime,
+        endTime: day.endTime,
+      })),
     };
   },
-  ["public-holidays"],
+  ["public-holidays-v2"],
   { tags: [HOLIDAY_CACHE_TAG, BUSINESS_SETTINGS_CACHE_TAG], revalidate: 86400 }
 );

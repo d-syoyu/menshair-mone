@@ -3,7 +3,7 @@
 
 import { after, NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
-import { getBusinessHours } from "@/constants/salon";
+import { resolveDayHours } from "@/lib/special-open-hours";
 import { isWithinBookingWindow } from "@/constants/booking";
 import { computeDaySlots, type TimeSlot } from "@/lib/availability";
 import {
@@ -36,13 +36,12 @@ async function getClosedDays(): Promise<number[]> {
   return setting ? JSON.parse(setting.value) : [1];
 }
 
-// 特別営業日かどうかをチェックするヘルパー関数
-async function isSpecialOpenDay(date: Date): Promise<boolean> {
-  const specialOpenDay = await prisma.specialOpenDay.findFirst({
+// その日の特別営業日（時間帯ごとに1行）。なければ空。
+async function getSpecialOpenRanges(date: Date) {
+  return prisma.specialOpenDay.findMany({
     where: { date },
+    select: { startTime: true, endTime: true },
   });
-
-  return !!specialOpenDay;
 }
 
 // GET /api/availability?date=2024-01-15&menuIds=cut,color-short
@@ -74,10 +73,11 @@ export async function GET(request: NextRequest) {
     const closedDays = await getClosedDays();
     const isClosedDay = closedDays.includes(dayOfWeek);
 
+    const specialOpenRanges = await getSpecialOpenRanges(date);
+
     // 定休日の場合でも、特別営業日なら営業
     if (isClosedDay) {
-      const isSpecialOpen = await isSpecialOpenDay(date);
-      if (!isSpecialOpen) {
+      if (specialOpenRanges.length === 0) {
         return NextResponse.json<AvailabilityResponse>({
           date: dateStr,
           dayOfWeek,
@@ -103,8 +103,16 @@ export async function GET(request: NextRequest) {
       });
     }
 
-    // 時間帯休業のリスト（startTimeとendTimeが両方あるもの）
-    const timeRangeHolidays = holidays.filter(h => h.startTime && h.endTime);
+    // 営業時間（特別営業日に時間帯があればその時間帯、なければ曜日の営業時間）
+    const { businessHours, gaps } = resolveDayHours(date, specialOpenRanges);
+
+    // 時間帯休業のリスト（startTimeとendTimeが両方あるもの）。特別営業日の時間帯の間も受けない。
+    const timeRangeHolidays = [
+      ...holidays
+        .filter(h => h.startTime && h.endTime)
+        .map(h => ({ startTime: h.startTime!, endTime: h.endTime! })),
+      ...gaps,
+    ];
 
     // 予約可能期間チェック
     if (!isWithinBookingWindow(date)) {
@@ -119,9 +127,6 @@ export async function GET(request: NextRequest) {
     // メニュー情報取得（複数対応）
     let totalDuration = 60;
     let totalPrice = 0;
-
-    // 日付に応じた営業時間を取得（土日祝は19:30まで、平日は20:00まで）
-    const businessHours = getBusinessHours(date);
 
     // 最終受付時間の初期値は曜日別の最終受付時間
     let earliestLastBookingTime: string = businessHours.lastBooking;
@@ -205,7 +210,7 @@ export async function GET(request: NextRequest) {
       businessHours: { ...businessHours, lastBooking: earliestLastBookingTime },
       totalDuration,
       reservations: existingReservations,
-      timeRangeHolidays: timeRangeHolidays.map((h) => ({ startTime: h.startTime!, endTime: h.endTime! })),
+      timeRangeHolidays,
       sbDay,
       nowTime: dateStr === getJstDateString(now) ? getJstTimeString(now) : null,
     });

@@ -5,7 +5,7 @@
 
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
-import { getBusinessHours } from "@/constants/salon";
+import { resolveDayHours } from "@/lib/special-open-hours";
 import { isWithinBookingWindow } from "@/constants/booking";
 import {
   addDaysToDbDate,
@@ -50,7 +50,7 @@ export async function GET(request: NextRequest) {
     const lastDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
     const dates = Array.from({ length: lastDay }, (_, i) => `${year}-${pad(month)}-${pad(i + 1)}`);
 
-    const { holidays, closedDays, specialOpenDays } = await getPublicHolidays(year, month);
+    const { holidays, closedDays, specialOpenDays, specialOpenHours } = await getPublicHolidays(year, month);
     const today = getJstDateString();
 
     // 予約を受けうる日（過去・休業日・受付期間外を除く）
@@ -94,10 +94,16 @@ export async function GET(request: NextRequest) {
         marks[dateStr] = "unknown";
         continue;
       }
-      const businessHours = getBusinessHours(parseLocalDate(dateStr));
-      const timeRangeHolidays = holidays
-        .filter((h) => h.date === dateStr && h.startTime && h.endTime)
-        .map((h) => ({ startTime: h.startTime!, endTime: h.endTime! }));
+      const { businessHours, gaps } = resolveDayHours(
+        parseLocalDate(dateStr),
+        (specialOpenHours ?? []).filter((s) => s.date === dateStr)
+      );
+      const timeRangeHolidays = [
+        ...holidays
+          .filter((h) => h.date === dateStr && h.startTime && h.endTime)
+          .map((h) => ({ startTime: h.startTime!, endTime: h.endTime! })),
+        ...gaps,
+      ];
       const base = { businessHours, totalDuration, timeRangeHolidays };
       const slots = computeDaySlots({
         ...base,
